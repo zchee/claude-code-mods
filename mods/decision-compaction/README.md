@@ -7,25 +7,34 @@ without. What you and the assistant wrote stays word for word.
 
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](../../LICENSE)
 [![Plugin API: Claude Code 2.1.292](https://img.shields.io/badge/plugin%20API-Claude%20Code%202.1.292-8A2BE2.svg)](../types/claude-code/index.d.ts)
-[![Providers: 9](https://img.shields.io/badge/providers-9-success.svg)](#providers)
+[![Providers: 10](https://img.shields.io/badge/providers-10-success.svg)](#providers)
 
 > [!WARNING]
 > **The conversation text and the tool inputs are sent to the selected
 > third-party API** (TypeSafe, Cloudflare, OpenRouter, Codiv, Perplexity,
-> decisions-api.dev, decisionapi.net, OpenAI or Google) on every compaction.
+> decisions-api.dev, decisionapi.net, OpenAI, Google or Google Cloud's
+> Vertex AI) on every compaction.
 > They are sent as they are: a secret you pasted into a prompt, or one that
 > appears in a tool input such as a shell command, goes with them. Tool
 > outputs are not sent: each is replaced by a note of its status and length.
 > Google's pricing page states that what is sent on its free tier is "used
 > to improve our products", and on its paid tier is not.
 >
+> **`vertex` is a pre-GA preview.** Google's guide to the Decisions API on
+> Vertex AI asks that no "proprietary, sensitive, or other confidential
+> data" be sent to it, limits it to "testing and evaluation", and says its
+> models may change during the preview. Choose `vertex` only for sessions
+> that fit those terms.
+>
 > **With `providerDecision` on, a second provider can receive data in the
-> same compaction.** Every provider in `decisionProviders` (all nine by
-> default) whose credentials resolve is a candidate to decide it, so a key
+> same compaction.** Every provider in `decisionProviders` (all but
+> `vertex` by default) whose credentials resolve is a candidate to decide it, so a key
 > you exported for another tool, `OPENAI_API_KEY` for example, makes that
 > vendor eligible to receive the conversation. `GOOGLE_API_KEY` and
-> `GEMINI_API_KEY`, which Google's own SDKs read, do so for `google`. `decisionProviders` is the
-> setting that narrows the set. The routing question, when there is a
+> `GEMINI_API_KEY`, which Google's own SDKs read, do so for `google`.
+> `vertex`, whose credential is whatever gcloud login is active, is a
+> candidate only when it is the provider or named in `decisionProviders`.
+> `decisionProviders` is the setting that narrows the set. The routing question, when there is a
 > choice to make, goes to Cloudflare only when `cloudflare` is one of the
 > providers considered (the configured provider, and those in
 > `decisionProviders`) and its credentials are set; otherwise it goes to the
@@ -212,8 +221,9 @@ that fails, stop nothing.
 | `decisionapi-net` | `https://decisionapi.net/v1/systemone` | `jev-latest` (Jev 1.14 as documented, through this gateway) | `DECISIONAPI_API_KEY` | 32 KiB a request body, state and questions together, counted in bytes; 8 questions a request |
 | `openai` | `https://api.openai.com/v1/decisions` | `gpt-6-luna` | `OPENAI_API_KEY` | 1 to 200 questions a request; no token limit documented for the Decisions API, so the mod holds a request to 272,000 tokens, where the price doubles |
 | `google` | `https://generativelanguage.googleapis.com/v1beta/decisions` | `gemini-decision-1` (Gemini Decision 1) | `GOOGLE_API_KEY` or `GEMINI_API_KEY` | 262,144 tokens for the input and every question together, the input counted once a request; 1 to 1,000 questions a request |
+| `vertex` | `https://aiplatform.googleapis.com/v1beta1/projects/<project>/locations/global/decisions` | `gemini-decision-exp2` (Gemini Decision 2; `gemini-decision-exp` is Gemini Decision 1) | `GOOGLE_OAUTH_ACCESS_TOKEN` and `GOOGLE_CLOUD_PROJECT`, else gcloud's login and configuration | as `google`; 300 queries a minute for each project on Gemini Decision 2 |
 
-The `provider` option takes exactly these nine names. Any other value is
+The `provider` option takes exactly these ten names. Any other value is
 not replaced by the default: nothing is sent anywhere, and every compaction
 uses the built-in summary with a line naming the value. Only an option left
 unset or empty means `typesafe`. For that reason `/config` shows the option
@@ -286,6 +296,25 @@ What differs between the providers beyond the table:
   `prompt_feedback.block_reason` is set and whose `answers` is empty. The
   mod handles both: the compaction ends with the built-in summary and the
   line quotes the reason.
+- `vertex` is Google's Decisions API on Vertex AI, a pre-GA preview open
+  to allowlisted projects at the `global` location only. It serves two
+  models: Gemini Decision 2 (`gemini-decision-exp2`, the default) and
+  Gemini Decision 1 (`gemini-decision-exp`, the model `google` serves as
+  `gemini-decision-1`, so with `providerDecision` on the two routes to it
+  are one model and `google`'s is offered). Its guide gives the request and
+  the reply the schema of the Gemini Developer API's, and on 2026-12-12
+  both models answered in that schema, so everything said of `google`
+  above holds for it except the credential: a Google Cloud OAuth access
+  token sent as a bearer, and the project in the URL (see
+  [Credentials](#credentials)). The caller needs
+  `aiplatform.endpoints.predict` on the project. A project or a model not
+  activated for the preview is answered HTTP 404, and a token that is
+  missing or expired HTTP 401, which ends the compaction with the built-in
+  summary; a 401 also makes the next compaction have gcloud refresh its
+  token. Google says the probabilities of the two models differ and that
+  a threshold tuned on one does not carry over to the other;
+  `keepThreshold` was not tuned for either (see
+  [Gemini Decision 2 on the bench](#gemini-decision-2-on-the-bench)).
 
 `~typesafe/jev-latest` is OpenRouter's alias for the newest Jev;
 `typesafe/jev-1.14` and `typesafe/jev-1.13` pin a release. OpenRouter also
@@ -339,7 +368,7 @@ environment, at the time of the compaction. The `env` block of the settings
 is read only when a credential a provider in play needs is still missing;
 if the settings cannot be read, that is logged and the compaction goes on
 with what it has. With `providerDecision` on and `decisionProviders` at
-its default of all nine providers, some key is usually unset, so the
+its default of nine providers, some key is usually unset, so the
 settings are read on most compactions.
 
 Google's key has two variables, as in Google's own SDKs, which document
@@ -349,6 +378,41 @@ in the environment, then `GOOGLE_API_KEY` and then `GEMINI_API_KEY` in the
 settings. Either variable in the environment wins over both in the
 settings, so a key in the settings never replaces one exported in the
 shell. A line that names the key as unset names both variables.
+
+`vertex` takes an OAuth access token and a project ID, not a key. The
+token is `GOOGLE_OAUTH_ACCESS_TOKEN` (the name Google's Terraform provider
+reads) when it is set, from the environment or the settings; the project
+is the `vertexProject` option, then `GOOGLE_CLOUD_PROJECT` (the name
+Google's client libraries read). For whichever of the two is still
+missing, and only on a compaction that may call `vertex`, the mod runs
+
+```
+gcloud config config-helper --quiet --format='json(credential.access_token,credential.token_expiry,configuration.properties.core.project)' --min-expiry=600s
+```
+
+through Claude Code's `$.process.run`, which the CLI alone offers, so on
+any other surface the two variables have to be set. The projection keeps
+gcloud's ID token out of what the mod reads, `--quiet` makes a login that
+needs you fail at once instead of waiting on a prompt, and `--min-expiry`
+makes gcloud refresh a token that would expire within ten minutes.
+gcloud's login and its active configuration's project fill the gaps; a
+project set in the option or the environment wins over gcloud's. The
+token, and the project gcloud gave with it, are held in memory, never
+written anywhere, until five minutes before the token's expiry or until
+Vertex AI answers HTTP 401, and a reload of the mod drops them; a project
+changed with `gcloud config set project` is therefore used from the next
+token on, so set `GOOGLE_CLOUD_PROJECT` or `vertexProject` to pin it.
+After a 401 the next compaction runs gcloud with `--force-auth-refresh`
+in place of `--min-expiry`, since gcloud otherwise hands back its stored
+token, revoked or not, while that has time left. gcloud keeps its own
+copy on disk, so a second one would only save one start of gcloud per
+process. gcloud is given 10 seconds; the session
+stays paused while it runs, and the 30-second deadline of the requests
+starts after it. When gcloud fails, its standard error is quoted (never
+its output, which holds the token): with `vertex` as the provider and
+`providerDecision` off the compaction ends with the built-in summary;
+with `providerDecision` on, one line says so and the decision goes on
+without `vertex`, as it does for any route that cannot take the job.
 
 ### Redaction
 
@@ -361,7 +425,10 @@ whether it follows a space, a colon or an equals sign. A resolved value
 shorter than eight characters is not replaced where it stands on its own,
 since no provider issues a key that short and replacing it would garble
 ordinary words. Of Google's two variables only the value used is redacted:
-the other is never sent, so no provider can echo it back.
+the other is never sent, so no provider can echo it back. A Vertex AI
+access token is redacted like a key, whether it came from the environment
+or from gcloud; the project ID, like the Cloudflare account ID, is not a
+secret and is shown.
 
 ## Options
 
@@ -370,7 +437,7 @@ the other is never sent, so no provider can echo it back.
 | `provider` | `typesafe` | Which provider decides; any other name sends nothing. |
 | `model` | provider default | Model name for the configured provider. |
 | `providerDecision` | `false` | Decide the provider per compaction; see [`providerDecision`](#providerdecision). |
-| `decisionProviders` | all nine providers | With `providerDecision` on, the providers that may be compared and so may receive the conversation: a list of provider names, or one text of names separated by commas. The configured provider is always considered. See [`providerDecision`](#providerdecision). |
+| `decisionProviders` | every provider but `vertex` | With `providerDecision` on, the providers that may be compared and so may receive the conversation: a list of provider names, or one text of names separated by commas. The configured provider is always considered. See [`providerDecision`](#providerdecision). |
 | `typesafeApiKey` | unset | TypeSafe API key (stored as a secret). |
 | `openrouterApiKey` | unset | OpenRouter API key (stored as a secret). |
 | `cloudflareApiToken` | unset | Cloudflare API token allowed to run Workers AI (stored as a secret). |
@@ -381,6 +448,7 @@ the other is never sent, so no provider can echo it back.
 | `decisionapiApiKey` | unset | decisionapi.net API key (stored as a secret). |
 | `openaiApiKey` | unset | OpenAI API key (stored as a secret). |
 | `geminiApiKey` | unset | Gemini Developer API key (stored as a secret); unset, `GOOGLE_API_KEY` and then `GEMINI_API_KEY` are read (see [Credentials](#credentials)). |
+| `vertexProject` | unset | Google Cloud project ID `vertex` calls Vertex AI under; unset, `GOOGLE_CLOUD_PROJECT` and then gcloud's configuration are read. The manifest declares no option for the access token (see [Credentials](#credentials)). |
 | `keepThreshold` | `0.5` | Probability from which a call, or its full result, is kept. |
 | `preserveRecentMessages` | `6` | Newest messages that are never changed. |
 | `compactAtPercent` | `60` | Context usage at which a compaction is requested; `0` turns the trigger off. |
@@ -401,7 +469,8 @@ The bounds below are fixed; they are not options.
   54,400 on `cloudflare` `clef` and `clef-omni` and 20,400 on
   `clef-flash`, 222,822 on `openrouter`'s Jev (13,926 on its `clef` and
   `clef-flash`, 54,400 on its `clef-omni` and 27,200 on any other model
-  it forwards), 231,200 on `openai`, 222,822 on `google`, 51,000 for the
+  it forwards), 231,200 on `openai`, 222,822 on `google` and `vertex`,
+  51,000 for the
   state plus the longest question (85% of the 60,000 the vendor advises)
   and 55,705 a request on
   `codiv`, 222,821 on `perplexity`, and 27,200 for the state plus the
@@ -415,7 +484,7 @@ The bounds below are fixed; they are not options.
   rate, so it is held to 272,000 tokens and 200 questions before the
   margin. `google` documents a window of 262,144 tokens "across shared
   input and all questions" and 1 to 1,000 questions a request, and is held
-  to both. `codiv` documents no question limit but
+  to both, as is `vertex`, whose guide documents the same. `codiv` documents no question limit but
   refused 300 questions (at most 256 a request), so it is held to 256.
   A budget you set is held to these figures, and so is the one a route
   asks for when you set none (see [Budgets by route](#budgets-by-route)).
@@ -461,7 +530,7 @@ The bounds below are fixed; they are not options.
   is one whose estimate drifted, and is discarded all the same. On
   `google` it is its 262,144-token window: Google documents an HTTP 400 for
   a request over a limit, which was not measured, so a reply counting the
-  whole window is discarded too.
+  whole window is discarded too; the same holds for `vertex`.
   `perplexity` counts the state again for every question of
   a request, so its count is divided by the number of questions before it
   is held to the limit: 128 questions on a 12,000-token state report about
@@ -520,6 +589,12 @@ estimated at 25,001 tokens was counted as 16,741 with its 32 questions,
 and on 2026-11-25 the estimate of a state was 1.74 to 1.92 times what
 Google counted. States larger than that were not measured.
 
+`vertex` asks for the same budgets. Its guide documents no tokens-a-minute
+limit, and 300 queries a minute for each project on Gemini Decision 2,
+far above the 17 requests a compaction sends at most; the speed measured
+below leaves the deadline far away. They are kept at `google`'s until a
+larger state has been measured.
+
 | Route | `maxStateTokens` | `maxRequestTokens` | Measured with 32 questions |
 | --- | --- | --- | --- |
 | `typesafe` (`jev-latest`, Jev 1.13, and `jev-1.14.0`) | 27,000 | 54,400 | a 23,000-token state in 0.4 s (2026-10-11); 27,000 in 0.36 s on both releases, and 1,500 questions on 24,000 in 0.85 s on Jev 1.14 (2026-10-16); a state over 32,000 is refused, not cut |
@@ -533,6 +608,7 @@ Google counted. States larger than that were not measured.
 | `decisions-api-dev`, `decisionapi-net` | 27,000 | 54,400 | not measured; the 32 KiB byte cap binds first |
 | `openai` | 200,000 | 231,200 | 225,000 tokens in 1.6 s; costs $0.10 per million input tokens for every request |
 | `google` | 27,000 | 54,400 | a state estimated at 25,001 tokens (16,741 counted) in 0.78 s and 0.46 s (2026-11-25); larger states not measured; sized to Google's documented rate limit, not to its speed; costs $0.10 per million input tokens on the paid tier |
+| `vertex` | 27,000 | 54,400 | Gemini Decision 2: a state estimated at 26,135 tokens with 112 questions (27,065 counted) in 0.54 to 0.64 s, and a two-request compaction with 368 questions on 26,852 in 0.69 to 1.15 s; Gemini Decision 1 in 0.56 to 0.82 s on the same (2026-12-12); larger states not measured; not billed during the preview |
 
 A budget you set applies to every route alike. With `providerDecision` on
 and the budgets unset, each route is held to its own, so a route that
@@ -605,8 +681,8 @@ Longer tool inputs and longer tool names lower these numbers. Raising
 above.
 
 The table has no rows for `openrouter`, `codiv`, `perplexity`,
-`decisions-api-dev`, `decisionapi-net`, `openai` and `google`; it was not
-measured on them.
+`decisions-api-dev`, `decisionapi-net`, `openai`, `google` and `vertex`;
+it was not measured on them.
 `decisions-api-dev` and `decisionapi-net` take 8 questions and 32 KiB a
 request, so of a long conversation the model sees only what is left once
 the state is shrunk to the cap. The cap counts bytes, so text that is not
@@ -620,7 +696,10 @@ Off by default: the configured provider is always used, and no other
 provider is sent anything.
 
 When on, the providers considered are the configured one and those in
-`decisionProviders`. Unset, that option is every provider, all nine. It
+`decisionProviders`. Unset, that option is every provider but `vertex`,
+nine of the ten: `vertex`'s credential is whatever gcloud login is active
+rather than a key exported for it, and its preview terms rule out
+confidential data, so it is considered only when named. It
 takes a list of names, or one text of names separated by commas; a cleared
 field (an empty text) or an empty list names none, so only the configured
 provider is considered.
@@ -1038,6 +1117,26 @@ that:
 
 A dry run sees only the first request of a compaction; the request counts
 and the totals above come from the real runs.
+
+#### Gemini Decision 2 on the bench
+
+On 2026-12-12 from 23:58 to 23:59 JST (times from `date`), the nine
+scenarios ran three times each over `vertex` with `gemini-decision-exp2`
+and with `gemini-decision-exp`, in the mod's wording at `--state none`
+(local records, not committed). Every compaction of both models was
+answered, the three repeats of each scenario gave the same answers, and
+neither is billed during the preview. Per run of nine scenarios:
+
+| Route | ok / 9 | Agreement | Harmful | Lossy | Keep P(call) | Keep P(result) | Missed | Kept / cut / dropped | Reduction | Median ms | Tokens counted |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `vertex/gemini-decision-exp2` (Gemini Decision 2) | 9 | 75% | 16 | 4 | 0.24 | 0.12 | 0 | 2 / 5 / 387 | 82% | 451 | 107,008 |
+| `vertex/gemini-decision-exp` (Gemini Decision 1) | 9 | 75% | 17 | 1 | 0.31 | 0.18 | 0 | 4 / 1 / 389 | 83% | 461 | 110,678 |
+
+Both sit inside the band of the mature routes of the third run (68-81%
+agreement, 9 to 20 harmful): like them, at `keepThreshold` 0.5 they drop
+most calls the reference keeps, and Gemini Decision 2 answers the keep
+questions lower than Gemini Decision 1 does. Google says thresholds do not
+carry over between the two models; no threshold was tuned for either.
 
 #### Wordings
 

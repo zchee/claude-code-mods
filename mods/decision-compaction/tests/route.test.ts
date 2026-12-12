@@ -570,6 +570,8 @@ const ADDED_KEYS: Credentials = {
   decisionapiApiKey: 'test-decisionapi-key',
   openaiApiKey: 'test-openai-key',
   geminiApiKey: 'test-gemini-key',
+  vertexAccessToken: 'test-vertex-token',
+  vertexProject: 'test-project',
 }
 
 const ALL_KEYS: Credentials = {
@@ -593,6 +595,7 @@ describe('candidatesOf, over every provider', () => {
       'perplexity.pplx-decider-v1.1-27b',
       'openai.gpt-6-luna',
       'google.gemini-decision-1',
+      'vertex.gemini-decision-exp2',
     ])
     expect(found.refused).toEqual([
       'openrouter/~typesafe/jev-latest: the same model as typesafe/jev-1.14.0',
@@ -601,6 +604,37 @@ describe('candidatesOf, over every provider', () => {
       'decisionapi-net/jev-latest: the same model as typesafe/jev-1.14.0',
     ])
     expect(found.isConfiguredUsable).toBe(true)
+  })
+
+  test('success: gemini-decision-exp on vertex is the gemini-decision-1 google serves, which is offered for it', () => {
+    const found = candidatesOf(
+      { provider: 'vertex', model: 'gemini-decision-exp' },
+      ['google', 'vertex'],
+      ALL_KEYS,
+      FITS,
+    )
+
+    expect(found.candidates.map(candidate => candidate.key)).toEqual([
+      'google.gemini-decision-1',
+    ])
+    expect(found.refused).toEqual([
+      'vertex/gemini-decision-exp: the same model as google/gemini-decision-1',
+    ])
+    expect(found.isConfiguredUsable).toBe(true)
+  })
+
+  test('error: vertex without a token names its variable', () => {
+    const found = candidatesOf(
+      { provider: 'vertex', model: 'gemini-decision-exp2' },
+      ['vertex'],
+      { vertexProject: 'test-project' },
+      FITS,
+    )
+
+    expect(found.candidates).toEqual([])
+    expect(found.refused).toEqual([
+      'vertex/gemini-decision-exp2: GOOGLE_OAUTH_ACCESS_TOKEN unset',
+    ])
   })
 
   test('success: without typesafe the first gateway to each jev release is the one offered', () => {

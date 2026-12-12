@@ -47,7 +47,8 @@ export const ADDED_ENV = {
 export const GOOGLE_KEY = 'test-google-key'
 
 /**
- * Every credential variable the mod reads, each with a value.
+ * Every key variable the mod reads, each with a value; Vertex AI's token and
+ * project are left out, so that no test reaches it by accident.
  */
 export const ALL_ENV = { ...ENV, ...ADDED_ENV } as const
 
@@ -64,6 +65,44 @@ export const GOOGLE_URL =
   'https://generativelanguage.googleapis.com/v1beta/decisions'
 
 /**
+ * A Google Cloud access token and project, as obvious fakes as the keys.
+ * The token is what gcloud prints in `gcloudOutputOf` unless a test names
+ * another; `VERTEX_ENV_TOKEN` is the one set under
+ * `GOOGLE_OAUTH_ACCESS_TOKEN`, so a test can tell which was sent.
+ */
+export const VERTEX_TOKEN = 'test-vertex-token'
+export const VERTEX_ENV_TOKEN = 'test-vertex-env-token'
+export const VERTEX_PROJECT = 'test-project'
+export const VERTEX_URL =
+  'https://aiplatform.googleapis.com/v1beta1/projects/test-project/' +
+  'locations/global/decisions'
+
+/**
+ * What `gcloud config config-helper` prints with the mod's projection: the
+ * token, its expiry, and the configuration's project when one is given.
+ *
+ * @param expiresAt when the token expires, in milliseconds on the mock clock
+ * @param project the project of the active configuration
+ * @param token the token
+ * @returns the JSON text
+ */
+export function gcloudOutputOf(
+  expiresAt: number,
+  project?: string,
+  token: string = VERTEX_TOKEN,
+): string {
+  return JSON.stringify({
+    ...(project === undefined
+      ? {}
+      : { configuration: { properties: { core: { project } } } }),
+    credential: {
+      access_token: token,
+      token_expiry: new Date(expiresAt).toISOString(),
+    },
+  })
+}
+
+/**
  * Where each provider other than Cloudflare is called, and the keys it
  * accepts. Cloudflare's URL carries the account and the model, so it is
  * matched by its prefix instead.
@@ -77,6 +116,7 @@ const ENDPOINTS: readonly [string, ProviderName, ...string[]][] = [
   [DECISIONAPI_URL, 'decisionapi-net', ADDED_ENV.DECISIONAPI_API_KEY],
   [OPENAI_URL, 'openai', ADDED_ENV.OPENAI_API_KEY],
   [GOOGLE_URL, 'google', ADDED_ENV.GEMINI_API_KEY, GOOGLE_KEY],
+  [VERTEX_URL, 'vertex', VERTEX_TOKEN, VERTEX_ENV_TOKEN],
 ]
 
 /**
@@ -175,6 +215,15 @@ export type Setup = {
    * Makes the engine's own compaction take this long on the mock clock.
    */
   builtInDelayMs?: number
+  /**
+   * How `$.process.run` answers each command, the count starting at 1: what
+   * the command exits with and prints, or a reason to reject the call as a
+   * command that cannot start. Unset, every command cannot start.
+   */
+  run?: (
+    argv: readonly string[],
+    count: number,
+  ) => { exitCode: number; stdout: string; stderr: string } | string
 }
 
 export type World = {
@@ -207,6 +256,10 @@ export type World = {
    */
   waits: Wait[]
   clock: MockClock
+  /**
+   * Every command `$.process.run` was asked to run, with its timeout.
+   */
+  runs: { argv: readonly string[]; timeoutMs?: number }[]
 }
 
 /**
@@ -529,7 +582,7 @@ function decode(e: Args<'http.fetch'>): Seen | string {
 
     state = read.state
     questions = read.questions
-  } else if (provider === 'google') {
+  } else if (provider === 'google' || provider === 'vertex') {
     const read = googleQuestionsOf(body)
 
     if (typeof read === 'string') {
@@ -660,10 +713,10 @@ function answerOf(seen: Seen, answer: Answerer): HttpResponse {
     })
   }
 
-  // Google names no model and no cost, counts its input once a request,
-  // gives each answer its type and a confidence, and answered in the
-  // reverse of the order asked when it was measured.
-  if (seen.provider === 'google') {
+  // Google, on either of its APIs, names no model and no cost, counts its
+  // input once a request, gives each answer its type and a confidence, and
+  // answered in the reverse of the order asked when it was measured.
+  if (seen.provider === 'google' || seen.provider === 'vertex') {
     return responseOf(200, {
       answers: Object.fromEntries(
         Object.entries(seen.questions).reverse().map(([id, question]) => {
@@ -769,6 +822,7 @@ export function worldOf(on: On, setup: Setup = {}): World {
     fetches: 0,
     waits,
     clock: mock.clock(recordingWaits(on, waits)),
+    runs: [],
   }
   const answer = setup.answer ?? (() => 0.9)
   let usageReads = 0
@@ -783,6 +837,22 @@ export function worldOf(on: On, setup: Setup = {}): World {
     const env: Readonly<Record<string, string>> = setup.env ?? {}
 
     return { value: Object.hasOwn(env, e.name) ? env[e.name] : undefined }
+  })
+
+  on('process.run', ($, e) => {
+    world.runs.push({ argv: e.argv, timeoutMs: e.init?.timeoutMs })
+
+    const ran = setup.run?.(e.argv, world.runs.length) ?? 'command not found'
+
+    return typeof ran === 'string'
+      ? { deny: ran }
+      : {
+          value: {
+            ...ran,
+            isStdoutTruncated: false,
+            isStderrTruncated: false,
+          },
+        }
   })
 
   on('settings.read', () => {

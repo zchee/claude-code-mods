@@ -49,6 +49,18 @@ export type Config = {
 }
 
 /**
+ * The providers the provider decision considers when `decisionProviders` is
+ * unset: every one but `vertex`. Vertex AI's Decisions API is a pre-GA
+ * preview whose terms ask that no confidential data and no production
+ * traffic be sent to it, and its credential is any gcloud login rather than
+ * a key exported for it, so it receives a conversation only where the person
+ * named it: as the provider, or in `decisionProviders`.
+ */
+const DEFAULT_DECISION_PROVIDERS: readonly ProviderName[] = PROVIDERS.filter(
+  provider => provider !== 'vertex',
+)
+
+/**
  * What an option reads as when it is unset or unusable; the manifest's
  * `userConfig` states the same values to the person. The two budgets have
  * none here: each route has its own (`wantedOf`), and the manifest states
@@ -57,7 +69,7 @@ export type Config = {
 const DEFAULTS = {
   provider: 'typesafe',
   providerDecision: false,
-  decisionProviders: PROVIDERS,
+  decisionProviders: DEFAULT_DECISION_PROVIDERS,
   keepThreshold: 0.5,
   preserveRecentMessages: 6,
   compactAtPercent: 60,
@@ -83,11 +95,11 @@ function within(
 
 /**
  * Reads the `decisionProviders` option: a list, or the names in one text
- * separated by commas. Unset, it is every provider. The host fills in the
- * manifest's default for a field that was never set, so an empty text is a
- * field the person cleared, and like an empty list it names no provider:
- * only the configured one is then eligible. Names are matched as `provider`
- * is, exactly; a value of any other type names no provider.
+ * separated by commas. Unset, it is every provider but `vertex`. The host
+ * fills in the manifest's default for a field that was never set, so an
+ * empty text is a field the person cleared, and like an empty list it names
+ * no provider: only the configured one is then eligible. Names are matched
+ * as `provider` is, exactly; a value of any other type names no provider.
  */
 function decisionProvidersOf(value: unknown): {
   named: readonly ProviderName[]

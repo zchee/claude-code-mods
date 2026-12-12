@@ -49,7 +49,14 @@ const ALL: Credentials = {
   decisionapiApiKey: 'test-decisionapi-key',
   openaiApiKey: 'test-openai-key',
   geminiApiKey: 'test-gemini-key',
+  vertexAccessToken: 'test-vertex-token',
+  vertexProject: 'test-project',
 }
+
+/**
+ * The credentials that are no secret: they stand in a URL.
+ */
+const NOT_SECRET: readonly string[] = ['test-account', 'test-project']
 
 const QUESTIONS ={ call_t1: { type: 'noul', instructions: 'Is it?' } } as const
 
@@ -242,7 +249,7 @@ describe('exchangeOf', () => {
       })
 
       for (const secret of Object.values(ALL)) {
-        if (secret !== 'test-account') {
+        if (!NOT_SECRET.includes(secret)) {
           const sent = `${exchange.url} ${exchange.init.body}`
 
           expect(
@@ -253,6 +260,46 @@ describe('exchangeOf', () => {
       }
     })
   }
+
+  test('success: vertex is sent its token as a bearer under the project URL, in the body google is sent', () => {
+    const exchange = exchangeOf(routeOf('vertex'), ALL, STATE, ASKED)
+    const google = exchangeOf(
+      { provider: 'google', model: 'gemini-decision-exp2' },
+      ALL,
+      STATE,
+      ASKED,
+    )
+
+    expect(exchange).toEqual({
+      url:
+        'https://aiplatform.googleapis.com/v1beta1/projects/test-project/' +
+        'locations/global/decisions',
+      init: {
+        method: 'POST',
+        headers: {
+          authorization: 'Bearer test-vertex-token',
+          'content-type': 'application/json',
+        },
+        body: google.init.body,
+      },
+    })
+    expect(JSON.parse(exchange.init.body).model).toBe('gemini-decision-exp2')
+    expect(exchange.init.body).not.toContain('test-vertex-token')
+  })
+
+  test('success: a project id is escaped where it stands in the vertex URL', () => {
+    const exchange = exchangeOf(
+      routeOf('vertex'),
+      { ...ALL, vertexProject: 'a/b?c' },
+      STATE,
+      ASKED,
+    )
+
+    expect(exchange.url).toBe(
+      'https://aiplatform.googleapis.com/v1beta1/projects/a%2Fb%3Fc/' +
+        'locations/global/decisions',
+    )
+  })
 
   test('success: google is sent its key in x-goog-api-key and the state as text, each question by its place', () => {
     const exchange = exchangeOf(routeOf('google'), ALL, STATE, ASKED)
@@ -733,6 +780,7 @@ describe('limits', () => {
       'decisionapi-net',
       'openai',
       'google',
+      'vertex',
     ]) {
       expect(providerOf(name)).toBe(name)
     }
@@ -1879,12 +1927,14 @@ describe('redacted', () => {
         'test-codiv-key test-perplexity-key test-decisions-key ' +
           'test-decisionapi-key test-openai-key test-typesafe-key ' +
           'x-goog-api-key: test-gemini-key ' +
+          'access_token: test-vertex-token project test-project ' +
           'Authorization: Bearer sk-anything',
         ALL,
       ),
     ).toBe(
       '[redacted] [redacted] [redacted] [redacted] [redacted] [redacted] ' +
-        'x-goog-api-key: [redacted] Authorization: [redacted]',
+        'x-goog-api-key: [redacted] access_token: [redacted] project ' +
+        'test-project Authorization: [redacted]',
     )
   })
 })
@@ -1949,7 +1999,7 @@ describe('credentials', () => {
     ).toEqual([])
   })
 
-  test('success: all eleven variables are read from the environment and the settings', () => {
+  test('success: all thirteen variables are read from the environment and the settings', () => {
     const environment = environmentOf(
       {
         CODIV_API_KEY: 'test-codiv-env',
@@ -1972,6 +2022,8 @@ describe('credentials', () => {
       'DECISIONS_API_KEY',
       'GEMINI_API_KEY',
       'GOOGLE_API_KEY',
+      'GOOGLE_CLOUD_PROJECT',
+      'GOOGLE_OAUTH_ACCESS_TOKEN',
       'OPENAI_API_KEY',
       'OPENROUTER_API_KEY',
       'PERPLEXITY_API_KEY',

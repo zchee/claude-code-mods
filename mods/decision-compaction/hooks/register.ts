@@ -2,6 +2,8 @@ import type { EngineInterface, PluginOptions, Register } from 'claude-code'
 
 import { reductionOf } from './compact'
 import { configOf, eligibleOf } from './config'
+import { gcloudCacheOf } from './gcloud'
+import type { GcloudCache } from './gcloud'
 import {
   briefOf,
   credentialsFor,
@@ -12,6 +14,7 @@ import {
   PROVIDERS,
   redacted,
   unresolvedOf,
+  VERTEX_ORIGIN,
 } from './providers'
 import type { Credentials, Environment, ProviderName } from './providers'
 import { decisionLinesOf, percentOf, summaryOf } from './report'
@@ -28,6 +31,15 @@ const TOAST_MS = 15_000
  * follows it: reading the answers and rebuilding the messages.
  */
 const PAUSE_RESERVE_MS = 1500
+
+/**
+ * How long gcloud may take to print a token. It answers in about a second
+ * from its own cache, and a refresh goes over the network. The wait is not
+ * charged to the hook's own budget, which stands still while a `$` call is
+ * in flight, and the 30-second deadline of the requests starts after it; it
+ * is time the session stays paused, so it is kept short.
+ */
+const GCLOUD_TIMEOUT_MS = 10_000
 
 /**
  * Says which names of the `decisionProviders` option are no provider. Each
@@ -72,6 +84,8 @@ async function readEnvironment(
     OPENAI_API_KEY: await $.env.get('OPENAI_API_KEY'),
     GOOGLE_API_KEY: await $.env.get('GOOGLE_API_KEY'),
     GEMINI_API_KEY: await $.env.get('GEMINI_API_KEY'),
+    GOOGLE_OAUTH_ACCESS_TOKEN: await $.env.get('GOOGLE_OAUTH_ACCESS_TOKEN'),
+    GOOGLE_CLOUD_PROJECT: await $.env.get('GOOGLE_CLOUD_PROJECT'),
   }
 
   if (unresolvedOf(providers, options, read).length === 0) {
@@ -87,6 +101,64 @@ async function readEnvironment(
       environment: environmentOf(read, undefined),
       problem: messageOf(error),
     }
+  }
+}
+
+/**
+ * Fills the `vertex` credentials the options and the environment left
+ * unset from gcloud's active login and configuration: the access token, and
+ * the project. gcloud is run only for a compaction that may call `vertex`
+ * and only while one of the two is missing, and a token it printed is held
+ * in `cache` until shortly before it expires.
+ *
+ * When gcloud cannot give them and `vertex` is the one provider a
+ * compaction may use, it has nothing to send the job to, so this throws with
+ * gcloud's reason; where a provider decision is made `vertex` is only one
+ * candidate, configured or not, so the reason is logged and the decision
+ * goes on without it, as it does for any route that cannot take the job.
+ */
+async function withGcloud(
+  $: EngineInterface,
+  credentials: Credentials,
+  isOnlyProvider: boolean,
+  cache: GcloudCache,
+): Promise<Credentials> {
+  if (
+    credentials.vertexAccessToken !== undefined &&
+    credentials.vertexProject !== undefined
+  ) {
+    return credentials
+  }
+
+  try {
+    const found = await cache.get(
+      (argv, init) => $.process.run(argv, init),
+      await $.clock.now(),
+      GCLOUD_TIMEOUT_MS,
+    )
+    const project = credentials.vertexProject ?? found.project
+
+    return {
+      ...credentials,
+      vertexAccessToken: credentials.vertexAccessToken ?? found.token,
+      ...(project === undefined ? {} : { vertexProject: project }),
+    }
+  } catch (error) {
+    const reason =
+      'gcloud gave no Vertex AI credential, and GOOGLE_OAUTH_ACCESS_TOKEN ' +
+      `and GOOGLE_CLOUD_PROJECT are not both set: ${messageOf(error)}`
+
+    if (isOnlyProvider) {
+      throw new Error(reason)
+    }
+
+    log(
+      $,
+      `${reason}; vertex is left out of the provider decision`,
+      credentials,
+    )
+
+    return credentials
   }
 }
 
@@ -134,6 +206,7 @@ function tell(
 export const register: Register = (on, options) => {
   const config = configOf(options)
   const providers: readonly ProviderName[] = eligibleOf(config)
+  const gcloud = gcloudCacheOf(text => briefOf(text, {}))
 
   // Whether the hook below ran while `turn.complete` waited on the
   // compaction it requested; undefined while it waits on none. Any
@@ -183,6 +256,15 @@ export const register: Register = (on, options) => {
 
       credentials = credentialsOf(options, environment)
 
+      if (providers.includes('vertex')) {
+        credentials = await withGcloud(
+          $,
+          credentials,
+          config.provider === 'vertex' && !config.providerDecision,
+          gcloud,
+        )
+      }
+
       if (config.unknownProviders !== undefined) {
         log($, unknownLineOf(config.unknownProviders), credentials)
       }
@@ -206,7 +288,17 @@ export const register: Register = (on, options) => {
         // a secret.
         credentials: credentialsFor(providers, credentials),
         ports: {
-          fetch: (url, init) => $.http.fetch(url, init),
+          fetch: async (url, init) => {
+            const response = await $.http.fetch(url, init)
+
+            // A token gcloud printed may have been revoked before its
+            // stated expiry; the next compaction then asks gcloud again.
+            if (response.status === 401 && url.startsWith(VERTEX_ORIGIN)) {
+              gcloud.drop()
+            }
+
+            return response
+          },
           pause: async (ms, signal) => {
             if (next.budget.remainingMs < ms + PAUSE_RESERVE_MS) {
               return false

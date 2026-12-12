@@ -6,14 +6,20 @@ import { PROVIDERS } from '../hooks/providers'
 
 const NONE_OF =
   'typesafe, cloudflare, openrouter, codiv, perplexity, ' +
-  'decisions-api-dev, decisionapi-net, openai, google'
+  'decisions-api-dev, decisionapi-net, openai, google, vertex'
+
+/**
+ * The providers the decision considers when `decisionProviders` is unset:
+ * every one but `vertex`, which a person has to name.
+ */
+const UNNAMED = PROVIDERS.filter(provider => provider !== 'vertex')
 
 describe('configOf', () => {
   test('success: unset options read as the documented defaults, and unset budgets stay absent for the route to fill', () => {
     expect(configOf({})).toEqual({
       provider: 'typesafe',
       providerDecision: false,
-      decisionProviders: PROVIDERS,
+      decisionProviders: UNNAMED,
       keepThreshold: 0.5,
       preserveRecentMessages: 6,
       compactAtPercent: 60,
@@ -47,7 +53,7 @@ describe('configOf', () => {
       provider: 'cloudflare',
       model: 'clef-flash',
       providerDecision: true,
-      decisionProviders: PROVIDERS,
+      decisionProviders: UNNAMED,
       keepThreshold: 0.8,
       preserveRecentMessages: 10,
       compactAtPercent: 0,
@@ -169,7 +175,13 @@ describe('decisionProviders', () => {
       unknown?: string[]
     }
   > = {
-    'success: unset, every provider may be picked': { named: PROVIDERS },
+    'success: unset, every provider but vertex may be picked': {
+      named: UNNAMED,
+    },
+    'success: vertex may be picked once it is named': {
+      value: 'google,vertex',
+      named: ['google', 'vertex'],
+    },
     'success: a cleared field names no provider': { value: '', named: [] },
     'success: a field of white space names no provider': {
       value: '  ',
@@ -226,8 +238,10 @@ describe('eligibleOf', () => {
         options: { provider: 'openai', decisionProviders: 'typesafe' },
         expected: ['openai'],
       },
-    'success: with the decision on and nothing narrowed every provider is eligible':
-      { options: { providerDecision: true }, expected: [...PROVIDERS] },
+    'success: with the decision on and nothing narrowed every provider but vertex is eligible':
+      { options: { providerDecision: true }, expected: [...UNNAMED] },
+    'success: vertex is eligible as the configured provider without being listed':
+      { options: { provider: 'vertex' }, expected: ['vertex'] },
     'success: the configured provider is eligible though it is not listed': {
       options: {
         provider: 'openai',

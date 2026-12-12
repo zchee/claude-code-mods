@@ -107,6 +107,11 @@ const ABOUT: Record<string, string> = {
     'Gemini Decision 1, which Google describes as a specialized ' +
     'multimodal model built for its Decisions API. It reads text, images, ' +
     'video, audio and PDFs and returns calibrated probabilities.',
+  'gemini-decision-exp2':
+    "Gemini Decision 2, the second model of Google's Decisions API, which " +
+    'Vertex AI serves as a pre-GA preview. It reads text, images, audio, ' +
+    'video and PDFs and returns probabilities, not generated text; its ' +
+    'probabilities differ from those of Gemini Decision 1.',
 }
 
 const PROFILE_CONTEXT =

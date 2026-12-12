@@ -29,6 +29,7 @@ export const PROVIDERS = [
   'decisionapi-net',
   'openai',
   'google',
+  'vertex',
 ] as const
 
 export type ProviderName = (typeof PROVIDERS)[number]
@@ -102,6 +103,8 @@ export type Credentials = {
   decisionapiApiKey?: string
   openaiApiKey?: string
   geminiApiKey?: string
+  vertexAccessToken?: string
+  vertexProject?: string
 }
 
 /**
@@ -109,6 +112,9 @@ export type Credentials = {
  * option is unset, the one read first first. Google's SDKs take its key as
  * `GOOGLE_API_KEY` or `GEMINI_API_KEY` and document that `GOOGLE_API_KEY`
  * "takes precedence" when both are set, so the same order holds here.
+ * Vertex AI takes an OAuth access token, the name Google's Terraform
+ * provider reads one from, and a project, the name Google's client libraries
+ * read one from; with either unset, `register` asks gcloud for it.
  */
 const ENV_NAMES = {
   typesafeApiKey: ['TYPESAFE_API_KEY'],
@@ -121,6 +127,8 @@ const ENV_NAMES = {
   decisionapiApiKey: ['DECISIONAPI_API_KEY'],
   openaiApiKey: ['OPENAI_API_KEY'],
   geminiApiKey: ['GOOGLE_API_KEY', 'GEMINI_API_KEY'],
+  vertexAccessToken: ['GOOGLE_OAUTH_ACCESS_TOKEN'],
+  vertexProject: ['GOOGLE_CLOUD_PROJECT'],
 } as const satisfies Record<keyof Credentials, readonly [string, ...string[]]>
 
 type EnvName = (typeof ENV_NAMES)[keyof Credentials][number]
@@ -700,6 +708,36 @@ const GOOGLE_WANTED: Wanted = {
   maxRequestTokens: 54_400,
 }
 
+/**
+ * The model Vertex AI serves as Gemini Decision 1. Its guide names the two
+ * models of its preview `gemini-decision-exp` (Gemini Decision 1) and
+ * `gemini-decision-exp2` (Gemini Decision 2), so the first is the same model
+ * the Gemini Developer API serves as `gemini-decision-1`.
+ */
+const VERTEX_DECISION_1 = 'gemini-decision-exp'
+
+/**
+ * Where Vertex AI is called; a response from under it that refuses the
+ * token (HTTP 401) is one whose token `register` gives up.
+ */
+export const VERTEX_ORIGIN = 'https://aiplatform.googleapis.com/'
+
+/**
+ * What a model on Vertex AI is asked for: the budgets of `google`, since
+ * neither the deadline nor a rate limit binds at them. On 2026-12-12
+ * Gemini Decision 2 answered a state the mod estimated at 26,135 tokens with
+ * 112 questions in one request (27,065 input tokens counted) in 0.54 to
+ * 0.64 seconds, and a compaction of two requests on a 26,852-token state
+ * with 368 questions in 0.69 to 1.15; Gemini Decision 1 took 0.56 to 0.82
+ * seconds on the same. Larger states were not measured. Vertex AI's guide
+ * documents no tokens-a-minute limit, and 300 queries a minute for Gemini
+ * Decision 2 against the 17 requests a compaction sends at most.
+ */
+const VERTEX_WANTED: Wanted = {
+  maxStateTokens: 27_000,
+  maxRequestTokens: 54_400,
+}
+
 const TABLE: Record<ProviderName, Descriptor> = {
   // TypeSafe documents Jev 1.13 and Jev 1.14 alike: a request within 64,000
   // tokens, the state with any one question within 32,000, and no cap on
@@ -935,6 +973,39 @@ const TABLE: Record<ProviderName, Descriptor> = {
     urlOf: () => 'https://generativelanguage.googleapis.com/v1beta/decisions',
     tokenOf: credentials => credentials.geminiApiKey,
     keyHeader: 'x-goog-api-key',
+    wire: GOOGLE,
+    unwrap: (payload, credentials, asked) =>
+      unaliased(decodeGoogle(payload, asked), credentials, asked),
+  },
+  // Vertex AI serves the Decisions API as a pre-GA preview to allowlisted
+  // projects only: Gemini Decision 2 (`gemini-decision-exp2`) and Gemini
+  // Decision 1 (`gemini-decision-exp`), at the `global` location alone. Its
+  // guide gives the request and the response the schema of the Gemini
+  // Developer API's, which held on 2026-12-12 for both models, so the wire
+  // and the reading are Google's. It takes a Google Cloud OAuth access token
+  // as a bearer, and documents the same window and question cap. Each model
+  // has its own quota, 300 queries a minute for Gemini Decision 2, far above
+  // the requests of one compaction.
+  vertex: {
+    title: 'Vertex AI',
+    defaultModel: 'gemini-decision-exp2',
+    models: ['gemini-decision-exp2'],
+    family: model =>
+      model.trim() === VERTEX_DECISION_1 ? 'gemini-decision-1' : model.trim(),
+    isGateway: false,
+    limits: {
+      maxStateTokens: 262_144,
+      maxRequestTokens: 262_144,
+      maxQuestions: GOOGLE_QUESTIONS,
+    },
+    wanted: VERTEX_WANTED,
+    needs: ['vertexAccessToken', 'vertexProject'],
+    bodyModelOf: TRIMMED,
+    urlOf: (_model, credentials) =>
+      `${VERTEX_ORIGIN}v1beta1/projects/` +
+      `${encodeURIComponent(credentials.vertexProject ?? '')}/locations/` +
+      'global/decisions',
+    tokenOf: credentials => credentials.vertexAccessToken,
     wire: GOOGLE,
     unwrap: (payload, credentials, asked) =>
       unaliased(decodeGoogle(payload, asked), credentials, asked),
@@ -1244,7 +1315,8 @@ export function credentialsOf(
  * and then anything that follows the word `Bearer`, which covers a token
  * this mod never held. A resolved value under `MIN_SECRET_CHARS` is not
  * replaced by value; the `Bearer` rule still covers it where it follows
- * that word. The account id is not a secret and is left alone.
+ * that word. The account id and the project are not secrets and are left
+ * alone.
  *
  * @param text the text
  * @param credentials the resolved credentials

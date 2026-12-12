@@ -1,6 +1,7 @@
 import type { SessionMessage } from 'claude-code'
 import { describe, expect, test } from 'claude-code/testing'
 
+import { GCLOUD_ARGV, GCLOUD_REFRESH_ARGV } from '../hooks/gcloud'
 import { estimatedTokensOf } from '../hooks/state'
 import type { State } from '../hooks/state'
 import {
@@ -27,6 +28,11 @@ import {
   sessionOf,
   SUMMARY,
   TYPESAFE_URL,
+  gcloudOutputOf,
+  VERTEX_ENV_TOKEN,
+  VERTEX_PROJECT,
+  VERTEX_TOKEN,
+  VERTEX_URL,
   withOutcomes,
   worldOf,
 } from './fixtures'
@@ -1264,7 +1270,7 @@ describe('the bounds on one compaction', () => {
         'built-in summary used instead: the provider option is ' +
           '"cloud-flare", which is none of typesafe, cloudflare, ' +
           'openrouter, codiv, perplexity, decisions-api-dev, ' +
-          'decisionapi-net, openai, google',
+          'decisionapi-net, openai, google, vertex',
       ])
     },
   )
@@ -1874,6 +1880,8 @@ describe('session.compact, provider by provider', () => {
         'DECISIONS_API_KEY',
         'GEMINI_API_KEY',
         'GOOGLE_API_KEY',
+        'GOOGLE_CLOUD_PROJECT',
+        'GOOGLE_OAUTH_ACCESS_TOKEN',
         'OPENAI_API_KEY',
         'OPENROUTER_API_KEY',
         'PERPLEXITY_API_KEY',
@@ -2316,7 +2324,7 @@ describe('provider decision over every provider', () => {
       expect(said).toEqual([
         'the decisionProviders option names "nope", "[redacted]", which ' +
           'are none of typesafe, cloudflare, openrouter, codiv, perplexity, ' +
-          'decisions-api-dev, decisionapi-net, openai, google; ignored',
+          'decisions-api-dev, decisionapi-net, openai, google, vertex; ignored',
       ])
       expect(world.requests.map(seen => seen.url)).toEqual([TYPESAFE_URL])
       expect(handlesOf(out.messages)).toEqual(DECIDED_HANDLES)
@@ -2346,7 +2354,7 @@ describe('provider decision over every provider', () => {
       ).toEqual([
         `the decisionProviders option names "${'x'.repeat(159)}…, which ` +
           'is none of typesafe, cloudflare, openrouter, codiv, perplexity, ' +
-          'decisions-api-dev, decisionapi-net, openai, google; ignored',
+          'decisions-api-dev, decisionapi-net, openai, google, vertex; ignored',
       ])
     },
   )
@@ -2987,6 +2995,371 @@ describe('session.compact over google', () => {
       for (const seen of world.requests) {
         expect(Object.keys(seen.questions)[0]).toBe('q0')
       }
+    },
+  )
+})
+
+describe('vertex, with its credential from gcloud', () => {
+  const VERTEX = { ...OPTIONS, provider: 'vertex' }
+
+  /**
+   * An hour after the epoch, the start of the mock clock: when the token
+   * gcloud prints expires.
+   */
+  const EXPIRES_AT = 60 * 60 * 1000
+
+  const PRINTS = () => ({
+    exitCode: 0,
+    stdout: gcloudOutputOf(EXPIRES_AT, VERTEX_PROJECT),
+    stderr: '',
+  })
+
+  /**
+   * Asserts the token gcloud printed, and the one in the environment,
+   * reached no line the person can read.
+   */
+  function expectNoToken(world: World) {
+    for (const text of [...world.toasts, ...world.lines]) {
+      expect(text).not.toContain(VERTEX_TOKEN)
+      expect(text).not.toContain(VERTEX_ENV_TOKEN)
+    }
+
+    expectNoSecret(world)
+  }
+
+  test(
+    'success: gemini-decision-exp2 decides a compaction with the token and project gcloud printed',
+    { options: VERTEX },
+    async ($, on) => {
+      const world = worldOf(on, { answer: DECIDED_BY_TEXT, run: PRINTS })
+      const out = await $.session.compact({
+        trigger: 'manual',
+        messages: sessionOf(),
+      })
+      const [seen] = world.requests
+
+      expect(world.problems).toEqual([])
+      expect(world.runs).toEqual([{ argv: GCLOUD_ARGV, timeoutMs: 10_000 }])
+      expect(
+        world.requests.map(request => [request.url, request.model, request.key]),
+      ).toEqual([[VERTEX_URL, 'gemini-decision-exp2', VERTEX_TOKEN]])
+      expect(Object.keys(seen?.questions ?? {})).toEqual([
+        'q0',
+        'q1',
+        'q2',
+        'q3',
+        'q4',
+        'q5',
+      ])
+      expect(handlesOf(out.messages)).toEqual(DECIDED_HANDLES)
+      expect(world.toasts[0]).toContain(
+        'vertex/gemini-decision-exp2 in 1 request',
+      )
+      expectNoToken(world)
+    },
+  )
+
+  test(
+    'success: Gemini Decision 1 is sent under the name Vertex AI gives it',
+    { options: { ...VERTEX, model: 'gemini-decision-exp' } },
+    async ($, on) => {
+      const world = worldOf(on, { answer: DECIDED_BY_TEXT, run: PRINTS })
+
+      await $.session.compact({ trigger: 'manual', messages: sessionOf() })
+
+      expect(world.problems).toEqual([])
+      expect(world.requests.map(request => request.model)).toEqual([
+        'gemini-decision-exp',
+      ])
+    },
+  )
+
+  test(
+    'success: a token and a project in the environment are used and gcloud is not run',
+    { options: VERTEX },
+    async ($, on) => {
+      const world = worldOf(on, {
+        env: {
+          GOOGLE_OAUTH_ACCESS_TOKEN: VERTEX_ENV_TOKEN,
+          GOOGLE_CLOUD_PROJECT: VERTEX_PROJECT,
+        },
+        answer: DECIDED_BY_TEXT,
+        run: PRINTS,
+      })
+
+      await $.session.compact({ trigger: 'manual', messages: sessionOf() })
+
+      expect(world.problems).toEqual([])
+      expect(world.runs).toEqual([])
+      expect(world.requests.map(request => request.key)).toEqual([
+        VERTEX_ENV_TOKEN,
+      ])
+      expectNoToken(world)
+    },
+  )
+
+  test(
+    'success: the project in the environment wins over the one gcloud is configured with',
+    { options: VERTEX },
+    async ($, on) => {
+      const world = worldOf(on, {
+        env: { GOOGLE_CLOUD_PROJECT: VERTEX_PROJECT },
+        answer: DECIDED_BY_TEXT,
+        run: () => ({
+          exitCode: 0,
+          stdout: gcloudOutputOf(EXPIRES_AT, 'test-other-project'),
+          stderr: '',
+        }),
+      })
+
+      await $.session.compact({ trigger: 'manual', messages: sessionOf() })
+
+      expect(world.problems).toEqual([])
+      expect(world.requests.map(request => [request.url, request.key])).toEqual(
+        [[VERTEX_URL, VERTEX_TOKEN]],
+      )
+    },
+  )
+
+  test(
+    'success: the token is held for the next compaction while it is valid',
+    { options: VERTEX },
+    async ($, on) => {
+      const world = worldOf(on, { answer: DECIDED_BY_TEXT, run: PRINTS })
+
+      await $.session.compact({ trigger: 'manual', messages: sessionOf() })
+      await $.session.compact({ trigger: 'manual', messages: sessionOf() })
+
+      expect(world.problems).toEqual([])
+      expect(world.requests).toHaveLength(2)
+      expect(world.runs).toHaveLength(1)
+    },
+  )
+
+  test(
+    'error: a token Vertex AI refuses is given up, and the next compaction asks gcloud again',
+    { options: VERTEX },
+    async ($, on) => {
+      const world = worldOf(on, {
+        answer: DECIDED_BY_TEXT,
+        run: PRINTS,
+        intercept: (_seen, count) =>
+          count === 1
+            ? responseOf(401, {
+                error: {
+                  code: 401,
+                  message: 'Request had invalid authentication credentials.',
+                  status: 'UNAUTHENTICATED',
+                },
+              })
+            : undefined,
+      })
+      const first = await $.session.compact({
+        trigger: 'manual',
+        messages: sessionOf(),
+      })
+      const second = await $.session.compact({
+        trigger: 'manual',
+        messages: sessionOf(),
+      })
+
+      expect(first.messages).toEqual([SUMMARY])
+      expect(world.toasts[0]).toContain(
+        'vertex answered HTTP 401: Request had invalid authentication credentials.',
+      )
+      expect(handlesOf(second.messages)).toEqual(DECIDED_HANDLES)
+      expect(world.runs.map(run => run.argv)).toEqual([
+        GCLOUD_ARGV,
+        GCLOUD_REFRESH_ARGV,
+      ])
+      expectNoToken(world)
+    },
+  )
+
+  test(
+    'error: an error body that repeats the token gcloud printed is quoted without it',
+    { options: VERTEX },
+    async ($, on) => {
+      const world = worldOf(on, {
+        run: PRINTS,
+        intercept: () =>
+          responseOf(400, {
+            error: { message: `bad request for token ${VERTEX_TOKEN}` },
+          }),
+      })
+      const out = await $.session.compact({
+        trigger: 'manual',
+        messages: sessionOf(),
+      })
+
+      expect(out.messages).toEqual([SUMMARY])
+      expect(world.toasts[0]).toContain('bad request for token [redacted]')
+      expectNoToken(world)
+    },
+  )
+
+  test(
+    'success: a 401 from another provider leaves the held token alone',
+    {
+      options: {
+        ...OPTIONS,
+        providerDecision: true,
+        decisionProviders: 'typesafe,vertex',
+      },
+    },
+    async ($, on) => {
+      const world = worldOf(on, {
+        env: { TYPESAFE_API_KEY: ENV.TYPESAFE_API_KEY },
+        run: PRINTS,
+        intercept: seen =>
+          seen.provider === 'typesafe'
+            ? responseOf(401, { error: { message: 'invalid key' } })
+            : undefined,
+      })
+
+      await $.session.compact({ trigger: 'manual', messages: sessionOf() })
+      await $.session.compact({ trigger: 'manual', messages: sessionOf() })
+
+      expect(world.requests.some(seen => seen.provider === 'typesafe')).toBe(
+        true,
+      )
+      expect(world.runs.map(run => run.argv)).toEqual([GCLOUD_ARGV])
+    },
+  )
+
+  test(
+    'success: vertex configured with the decision on gives way to the one route that can take the job when gcloud fails',
+    {
+      options: {
+        ...VERTEX,
+        providerDecision: true,
+        decisionProviders: 'google',
+      },
+    },
+    async ($, on) => {
+      const world = worldOf(on, {
+        env: { GEMINI_API_KEY: ADDED_ENV.GEMINI_API_KEY },
+        answer: DECIDED_BY_TEXT,
+      })
+      const out = await $.session.compact({
+        trigger: 'manual',
+        messages: sessionOf(),
+      })
+
+      expect(world.problems).toEqual([])
+      expect(world.requests.map(seen => seen.url)).toEqual([GOOGLE_URL])
+      expect(handlesOf(out.messages)).toEqual(DECIDED_HANDLES)
+      expect(world.lines.join('\n')).toContain(
+        'vertex is left out of the provider decision',
+      )
+    },
+  )
+
+  test(
+    'error: a failed gcloud falls back with what gcloud wrote to stderr',
+    { options: VERTEX },
+    async ($, on) => {
+      const world = worldOf(on, {
+        run: () => ({
+          exitCode: 1,
+          stdout: '',
+          stderr:
+            'ERROR: (gcloud.config.config-helper) There was a problem ' +
+            'refreshing your current auth tokens.\nPlease run:\n\n  ' +
+            '$ gcloud auth login',
+        }),
+      })
+      const out = await $.session.compact({
+        trigger: 'manual',
+        messages: sessionOf(),
+      })
+
+      expect(out.messages).toEqual([SUMMARY])
+      expect(world.fetches).toBe(0)
+      expect(world.toasts).toEqual([
+        'built-in summary used instead: gcloud gave no Vertex AI ' +
+          'credential, and GOOGLE_OAUTH_ACCESS_TOKEN and GOOGLE_CLOUD_PROJECT ' +
+          'are not both set: gcloud exited with 1: ERROR: ' +
+          '(gcloud.config.config-helper) There was a problem refreshing your ' +
+          'current auth tokens. Please run: $ gcloud auth login',
+      ])
+    },
+  )
+
+  test(
+    'error: with no project anywhere the compaction falls back naming the variable',
+    { options: VERTEX },
+    async ($, on) => {
+      const world = worldOf(on, {
+        run: () => ({
+          exitCode: 0,
+          stdout: gcloudOutputOf(EXPIRES_AT),
+          stderr: '',
+        }),
+      })
+      const out = await $.session.compact({
+        trigger: 'manual',
+        messages: sessionOf(),
+      })
+
+      expect(out.messages).toEqual([SUMMARY])
+      expect(world.fetches).toBe(0)
+      expect(world.toasts[0]).toContain('GOOGLE_CLOUD_PROJECT')
+      expectNoToken(world)
+    },
+  )
+
+  test(
+    'success: a provider decision left at its default never runs gcloud nor offers vertex',
+    { options: { ...OPTIONS, providerDecision: true } },
+    async ($, on) => {
+      const world = worldOf(on, {
+        env: ALL_ENV,
+        answer: DECIDED,
+        run: PRINTS,
+      })
+
+      await $.session.compact({ trigger: 'manual', messages: sessionOf() })
+
+      expect(world.runs).toEqual([])
+      expect(world.envReads).toContain('GOOGLE_OAUTH_ACCESS_TOKEN')
+      expect(world.requests.some(request => request.url === VERTEX_URL)).toBe(
+        false,
+      )
+      expect(world.lines.join('\n')).not.toContain('vertex/')
+    },
+  )
+
+  test(
+    'error: vertex named in the decision but without gcloud is left out, said once, and the compaction goes on',
+    {
+      options: {
+        ...OPTIONS,
+        providerDecision: true,
+        decisionProviders: 'typesafe,vertex',
+      },
+    },
+    async ($, on) => {
+      const world = worldOf(on, {
+        env: { TYPESAFE_API_KEY: ENV.TYPESAFE_API_KEY },
+        answer: DECIDED,
+      })
+      const out = await $.session.compact({
+        trigger: 'manual',
+        messages: sessionOf(),
+      })
+
+      expect(world.runs).toHaveLength(1)
+      expect(
+        world.lines.filter(line => line.startsWith('gcloud gave no')),
+      ).toHaveLength(1)
+      expect(world.lines.join('\n')).toContain(
+        'vertex is left out of the provider decision',
+      )
+      expect(world.requests.some(request => request.url === VERTEX_URL)).toBe(
+        false,
+      )
+      expect(handlesOf(out.messages)).toEqual(DECIDED_HANDLES)
     },
   )
 })

@@ -18,19 +18,6 @@
         "context",
         "mod"
       ]
-    },
-    {
-      "name": "gateway-switch",
-      "source": "./mods/gateway-switch",
-      "homepage": "https://github.com/zchee/claude-code-mods/tree/main/mods/gateway-switch",
-      "repository": "https://github.com/zchee/claude-code-mods",
-      "category": "productivity",
-      "keywords": [
-        "gateway",
-        "model-gateway",
-        "remote-control",
-        "mod"
-      ]
     }
   ]
 }

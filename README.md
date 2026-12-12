@@ -20,11 +20,22 @@ extend, with every event, API namespace and render site, is written up in
 | Mod | What it does |
 | --- | --- |
 | [decision-compaction](mods/decision-compaction/README.md) | Answers `session.compact` with the conversation itself, less the tool calls and results a System One decision model (TypeSafe Jev, Cloudflare Clef, Codiv OpenJev, Perplexity pplx-decider, OpenAI GPT-6 Luna, Google Gemini Decision 1, or Jev through OpenRouter, decisions-api.dev or decisionapi.net) judges no longer needed. Falls back to the built-in summary on any failure. |
-| [gateway-switch](mods/gateway-switch/README.md) | Switches a running session between `api.anthropic.com` and a local Model Gateway: onto the gateway once Remote Control has registered, on `/gateway on`, or as each session starts after `/gateway setup`, and back whenever the gateway stops answering. |
 
 Each mod has its own README with its options, limits and the data it sends
 off the machine. Read that section before enabling a mod on a session
 whose content must stay local.
+
+`gateway-switch`, the `/gateway` mod, moved to
+[zchee/claude-model-gateway](https://github.com/zchee/claude-model-gateway/tree/main/mods/gateway-switch),
+beside the gateway it drives. It now runs the Go gateway binary directly
+and no longer works with the Node launcher this copy called. Disable
+`gateway-switch@claude-code-mods` and install it from that marketplace:
+
+```sh
+claude plugin disable gateway-switch@claude-code-mods
+claude plugin marketplace add zchee/claude-model-gateway
+claude plugin install gateway-switch@claude-model-gateway
+```
 
 ## Install
 
@@ -34,7 +45,6 @@ or later one command adds the marketplace and installs a mod:
 ```sh
 claude plugin marketplace add zchee/claude-code-mods
 claude plugin install decision-compaction@claude-code-mods
-claude plugin install gateway-switch@claude-code-mods
 ```
 
 To try a mod from a checkout without installing it:

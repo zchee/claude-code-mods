@@ -63,7 +63,8 @@
     "cloudflareAccountId": {
       "type": "string",
       "title": "Cloudflare account ID",
-      "description": "The account Workers AI runs under. When empty, the CLOUDFLARE_ACCOUNT_ID variable is read, from the environment first and the settings env block second."
+      "description": "The account Workers AI runs under, stored as a secret. When empty, the CLOUDFLARE_ACCOUNT_ID variable is read, from the environment first and the settings env block second.",
+      "sensitive": true
     },
     "codivApiKey": {
       "type": "string",

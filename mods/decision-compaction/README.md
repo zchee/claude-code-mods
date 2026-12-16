@@ -427,9 +427,9 @@ since no provider issues a key that short and replacing it would garble
 ordinary words. Of Google's two variables only the value used is redacted:
 the other is never sent, so no provider can echo it back. A Vertex AI
 access token is redacted like a key, whether it came from the environment
-or from gcloud; the project ID, like the Cloudflare account ID, is not
-redacted and is shown, even when the `vertexProject` option keeps it in
-secure storage.
+or from gcloud; the project ID and the Cloudflare account ID are not
+redacted and are shown, even though the `vertexProject` and
+`cloudflareAccountId` options keep them in secure storage.
 
 ## Options
 
@@ -442,7 +442,7 @@ secure storage.
 | `typesafeApiKey` | unset | TypeSafe API key (stored as a secret). |
 | `openrouterApiKey` | unset | OpenRouter API key (stored as a secret). |
 | `cloudflareApiToken` | unset | Cloudflare API token allowed to run Workers AI (stored as a secret). |
-| `cloudflareAccountId` | unset | Cloudflare account ID. |
+| `cloudflareAccountId` | unset | Cloudflare account ID (stored as a secret). |
 | `codivApiKey` | unset | Codiv API key (stored as a secret). |
 | `perplexityApiKey` | unset | Perplexity API key (stored as a secret). |
 | `decisionsApiKey` | unset | decisions-api.dev API key (stored as a secret). |

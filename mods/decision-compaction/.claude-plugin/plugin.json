@@ -104,7 +104,8 @@
     "vertexProject": {
       "type": "string",
       "title": "Vertex AI project",
-      "description": "The Google Cloud project ID the vertex provider calls Vertex AI's Decisions API under; it must be on the preview's allowlist. When empty, GOOGLE_CLOUD_PROJECT is read, from the environment first and the settings env block second, and then the project of gcloud's active configuration. No option holds the access token: it is GOOGLE_OAUTH_ACCESS_TOKEN when set, else what `gcloud config config-helper` prints, held in memory with gcloud's project until five minutes before it expires, and refreshed through gcloud after Vertex AI refuses it."
+      "description": "The Google Cloud project ID the vertex provider calls Vertex AI's Decisions API under, stored as a secret; it must be on the preview's allowlist. When empty, GOOGLE_CLOUD_PROJECT is read, from the environment first and the settings env block second, and then the project of gcloud's active configuration. No option holds the access token: it is GOOGLE_OAUTH_ACCESS_TOKEN when set, else what `gcloud config config-helper` prints, held in memory with gcloud's project until five minutes before it expires, and refreshed through gcloud after Vertex AI refuses it.",
+      "sensitive": true
     },
     "keepThreshold": {
       "type": "number",

@@ -427,8 +427,9 @@ since no provider issues a key that short and replacing it would garble
 ordinary words. Of Google's two variables only the value used is redacted:
 the other is never sent, so no provider can echo it back. A Vertex AI
 access token is redacted like a key, whether it came from the environment
-or from gcloud; the project ID, like the Cloudflare account ID, is not a
-secret and is shown.
+or from gcloud; the project ID, like the Cloudflare account ID, is not
+redacted and is shown, even when the `vertexProject` option keeps it in
+secure storage.
 
 ## Options
 
@@ -448,7 +449,7 @@ secret and is shown.
 | `decisionapiApiKey` | unset | decisionapi.net API key (stored as a secret). |
 | `openaiApiKey` | unset | OpenAI API key (stored as a secret). |
 | `geminiApiKey` | unset | Gemini Developer API key (stored as a secret); unset, `GOOGLE_API_KEY` and then `GEMINI_API_KEY` are read (see [Credentials](#credentials)). |
-| `vertexProject` | unset | Google Cloud project ID `vertex` calls Vertex AI under; unset, `GOOGLE_CLOUD_PROJECT` and then gcloud's configuration are read. The manifest declares no option for the access token (see [Credentials](#credentials)). |
+| `vertexProject` | unset | Google Cloud project ID `vertex` calls Vertex AI under (stored as a secret); unset, `GOOGLE_CLOUD_PROJECT` and then gcloud's configuration are read. The manifest declares no option for the access token (see [Credentials](#credentials)). |
 | `keepThreshold` | `0.5` | Probability from which a call, or its full result, is kept. |
 | `preserveRecentMessages` | `6` | Newest messages that are never changed. |
 | `compactAtPercent` | `60` | Context usage at which a compaction is requested; `0` turns the trigger off. |
